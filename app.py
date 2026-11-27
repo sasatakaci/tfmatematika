@@ -6,11 +6,20 @@ import pandas as pd
 st.set_page_config(page_title='TF Matematika', page_icon='🎓', layout='wide')
 DB=os.environ.get('TF_DB_PATH','tf_matematika.db')
 
-def db():
-    c=sqlite3.connect(DB,timeout=15)
-    c.row_factory=sqlite3.Row
-    c.execute('PRAGMA foreign_keys=ON')
-    return c
+from backend import connect
+from review import ui, init_review
+import hmac, psycopg, json, base64, zipfile
+password=st.secrets.get('APP_PASSWORD','')
+if not password: st.error('Podesi APP_PASSWORD u Secrets.'); st.stop()
+if not st.session_state.get('authenticated'):
+    entered=st.text_input('Lozinka profesora',type='password')
+    if st.button('Prijava') and hmac.compare_digest(entered,password):
+        st.session_state.authenticated=True;st.rerun()
+    st.stop()
+if st.sidebar.button('Odjava'):
+    st.session_state.clear();st.rerun()
+URL=st.secrets.get('DATABASE_URL','')
+def db():return connect(URL,DB)
 
 def init():
     with db() as c:
@@ -24,6 +33,13 @@ def init():
         CREATE TABLE IF NOT EXISTS passed(id INTEGER PRIMARY KEY, course_id INTEGER NOT NULL, student_id INTEGER NOT NULL, points REAL NOT NULL, grade INTEGER NOT NULL CHECK(grade BETWEEN 6 AND 10), passed_on TEXT NOT NULL, session TEXT NOT NULL, confirmed_at TEXT NOT NULL, UNIQUE(course_id,student_id));
         ''')
         c.execute("INSERT OR IGNORE INTO courses(name,year) VALUES ('Matematika 1','2025/26')")
+        cols = ([r['name'] for r in c.execute('PRAGMA table_info(events)').fetchall()] if not URL else [r['column_name'] for r in c.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='events'").fetchall()])
+        if 'is_test' not in cols: c.execute('ALTER TABLE events ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0')
+        c.execute("INSERT OR IGNORE INTO courses(name,year) VALUES ('Matematika 1','2026/27')")
+        cid=c.execute("SELECT id FROM courses WHERE name='Matematika 1' AND year='2026/27'").fetchone()['id']
+        if not c.execute("SELECT id FROM events WHERE course_id=? AND is_test=1 AND session='Prvi test kolokvijum'",(cid,)).fetchone():
+            c.execute("INSERT INTO events(course_id,kind,is_repeat,session,held_on,is_test) VALUES (?,'K1',0,'Prvi test kolokvijum','2026-11-24',1)",(cid,))
+
 
 def rows(sql,args=()):
     with db() as c:return [dict(r) for r in c.execute(sql,args).fetchall()]
@@ -37,7 +53,7 @@ def grade(total):
     return 5
 
 def status(cid,sid):
-    rr=rows('''SELECT e.kind,e.is_repeat,a.points,e.id AS event_id FROM attempts a JOIN events e ON e.id=a.event_id WHERE e.course_id=? AND a.student_id=? ORDER BY e.held_on,e.id''',(cid,sid))
+    rr=rows('''SELECT e.kind,e.is_repeat,a.points,e.id AS event_id FROM attempts a JOIN events e ON e.id=a.event_id WHERE e.course_id=? AND a.student_id=? AND e.is_test=0 ORDER BY e.held_on,e.id''',(cid,sid))
     best={k:max([r['points'] for r in rr if r['kind']==k],default=None) for k in ['K1','K2','ZI']}
     activity=rows('SELECT activity FROM enrollments WHERE course_id=? AND student_id=?',(cid,sid))
     act=float(activity[0]['activity']) if activity else 0
@@ -48,6 +64,7 @@ def status(cid,sid):
     return best,act,total,(grade(total) if eligible else 5),count
 
 init()
+init_review(db)
 st.title('🎓 TF Matematika')
 st.caption('Nezavisna aplikacija za predmete, kolokvijume, ispitne rokove i položenе ispite · probna verzija')
 st.warning('Probna verzija')
@@ -59,7 +76,7 @@ with st.sidebar:
     st.caption('K1: 30 · K2: 30 · ZI: 30 · aktivnost: 10')
     st.caption('Uslovi: K1+K2 ≥ 30; ZI ≥ 16; ukupno ≥ 51')
 
-tabs=st.tabs(['Pregled','Studenti','Događaji i rokovi','Unos rezultata','Izuzeci','Položeni ispiti','Izvoz'])
+tabs=st.tabs(['Pregled','Studenti','Događaji i rokovi','Unos rezultata','Izuzeci','Položeni ispiti','Izvoz','AI pregledanje'])
 
 with tabs[0]:
     st.subheader('Aktivni studenti')
@@ -67,17 +84,19 @@ with tabs[0]:
     view=[]
     for s in enrolled:
         b,a,t,g,n=status(chosen,s['id'])
-        view.append({'Indeks':s['index_no'],'Student':s['full_name'],'K1':b['K1'],'K2':b['K2'],'ZI':b['ZI'],'Aktivnost':a,'Ukupno':t,'Predlog ocene':g,'Ponovljeni izlasci':f'{n}/3','Preostalo':max(0,3-n)})
+        view.append({'Indeks':s['index_no'],'Student':s['full_name'],'K1':b['K1'],'K2':b['K2'],'ZI':b['ZI'],'Prvi test':next((r['points'] for r in rows("SELECT a.points FROM attempts a JOIN events e ON e.id=a.event_id WHERE e.course_id=? AND a.student_id=? AND e.is_test=1 AND e.session='Prvi test kolokvijum' ORDER BY e.id DESC",(chosen,s['id']))),None),'Aktivnost':a,'Ukupno':t,'Predlog ocene':g,'Ponovljeni izlasci':f'{n}/3','Preostalo':max(0,3-n)})
     st.dataframe(pd.DataFrame(view),hide_index=True,use_container_width=True)
     st.caption('Najbolji ostvareni rezultat za svaki tip provere ulazi u zbir. Ponovljeni izlasci broje se zajednički za K1 i K2; redovni ne troše limit.')
 
 with tabs[1]:
     st.subheader('Predmeti i studenti')
+    from student_import import import_ui
+    import_ui(st,db,chosen)
     with st.form('new_course'):
         a,b=st.columns(2); name=a.text_input('Naziv predmeta',value='Matematika 1');year=b.text_input('Školska godina',value='2025/26')
         if st.form_submit_button('Dodaj predmet'):
             try:execute('INSERT INTO courses(name,year) VALUES (?,?)',(name.strip(),year.strip()));st.success('Predmet dodat. Osvežite stranicu za izbor.')
-            except sqlite3.IntegrityError:st.error('Predmet i godina već postoje.')
+            except (sqlite3.IntegrityError, psycopg.IntegrityError):st.error('Predmet i godina već postoje.')
     with st.form('student'):
         a,b,c=st.columns(3);idx=a.text_input('Broj indeksa');nm=b.text_input('Ime i prezime');email=c.text_input('Email (opciono)')
         if st.form_submit_button('Dodaj / upiši na predmet'):
@@ -105,16 +124,30 @@ with tabs[2]:
         session=st.text_input('Ispitni rok / događaj',value='Aprilski rok');dt=st.date_input('Datum održavanja',value=date.today())
         if st.form_submit_button('Kreiraj događaj'):
             if rep and typ=='ZI':st.error('Ograničenje ponavljanja važi samo za K1 i K2.')
-            elif rep and not all(rows('SELECT id FROM events WHERE course_id=? AND kind=? AND is_repeat=0',(chosen,k)) for k in ['K1','K2']):st.error('Prvo kreirajte oba redovna kolokvijuma.')
+            elif rep and not all(rows('SELECT id FROM events WHERE course_id=? AND kind=? AND is_repeat=0 AND is_test=0',(chosen,k)) for k in ['K1','K2']):st.error('Prvo kreirajte oba redovna kolokvijuma.')
             else:
                 execute('INSERT INTO events(course_id,kind,is_repeat,session,held_on) VALUES (?,?,?,?,?)',(chosen,typ,int(rep),session.strip(),dt.isoformat()));st.success('Događaj kreiran.')
     ev=rows('SELECT * FROM events WHERE course_id=? ORDER BY held_on,id',(chosen,))
     for e in ev:
-        label=('Ponovljeni kolokvijum' if e['is_repeat'] else e['kind'])+f" — {course['name']} — {course['year']} — {e['session']} — {e['kind']} — {e['held_on']}"
+        label=('PROBNI' if e['is_test'] else ('Ponovljeni kolokvijum' if e['is_repeat'] else e['kind']))+f" — {course['name']} — {course['year']} — {e['session']} — {e['kind']} — {e['held_on']}"
         st.write(label)
 
 with tabs[3]:
     st.subheader('Unos bodova')
+    st.caption('Probni kolokvijum ne ulazi u zvanični zbir.')
+    roster=rows('SELECT s.id,s.index_no,s.full_name,en.activity FROM enrollments en JOIN students s ON s.id=en.student_id WHERE en.course_id=? AND NOT EXISTS (SELECT 1 FROM passed p WHERE p.course_id=en.course_id AND p.student_id=s.id) ORDER BY s.full_name',(chosen,))
+    if roster:
+        with st.expander('Grupni unos aktivnosti (0–10)',expanded=False):
+            with st.form(f'bulk_activity_{chosen}'):
+                edited=st.data_editor(pd.DataFrame(roster),hide_index=True,disabled=['id','index_no','full_name'],column_config={'id':None,'index_no':'Indeks','full_name':'Student','activity':st.column_config.NumberColumn('Aktivnost',min_value=0,max_value=10,step=0.5,required=True)},key=f'act_grid_{chosen}')
+                if st.form_submit_button('Sačuvaj aktivnosti'):
+                    vals=[float(x) for x in edited['activity']]
+                    if not all(0<=x<=10 for x in vals):st.error('Aktivnost mora biti između 0 i 10.')
+                    else:
+                        with db() as c:
+                            for r,v in zip(roster,vals):c.execute('UPDATE enrollments SET activity=? WHERE course_id=? AND student_id=?',(v,chosen,r['id']))
+                        st.success('Aktivnosti sačuvane.')
+
     ev=rows('SELECT * FROM events WHERE course_id=? ORDER BY held_on DESC,id DESC',(chosen,))
     people=rows('SELECT s.id,s.index_no,s.full_name FROM enrollments en JOIN students s ON s.id=en.student_id WHERE en.course_id=?',(chosen,))
     if not ev or not people:st.info('Najpre unesite studente i kreirajte događaj.')
@@ -137,7 +170,7 @@ with tabs[3]:
             try:
                 execute('INSERT INTO attempts(event_id,student_id,points,created_at) VALUES (?,?,?,?) ON CONFLICT(event_id,student_id) DO UPDATE SET points=excluded.points',(eid,sid,points,datetime.now().isoformat(timespec='seconds')))
                 st.success('Rezultat sačuvan.')
-            except sqlite3.IntegrityError as ex:st.error(str(ex))
+            except (sqlite3.IntegrityError, psycopg.IntegrityError) as ex:st.error(str(ex))
 
 with tabs[4]:
     st.subheader('Jednokratno skidanje blokade')
@@ -197,6 +230,25 @@ with tabs[6]:
     with pd.ExcelWriter(output,engine='xlsxwriter') as writer:
         for name,data in tables.items():pd.DataFrame(data if data else [{'Nema podataka':''}]).to_excel(writer,index=False,sheet_name=name)
     st.download_button('Preuzmi Excel evidenciju',output.getvalue(),file_name='tf_matematika_evidencija.xlsx',mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    if os.path.isfile(DB):
+    if not URL and os.path.isfile(DB):
         with open(DB,'rb') as f:st.download_button('Preuzmi kompletnu SQLite bazu',f.read(),file_name='tf_matematika_backup.db',mime='application/octet-stream')
     st.caption('Izvozite redovno. Na besplatnom Streamlit hostingu lokalni fajl baze može nestati pri ponovnom pokretanju.')
+
+with tabs[7]:
+    ui(db,rows,execute,chosen,status)
+with tabs[6]:
+    if st.button('Pripremi kompletan backup'):
+        buf=io.BytesIO()
+        with db() as c:
+            if URL:c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+            else:c.execute('BEGIN')
+            with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
+                for table in ['courses','students','enrollments','events','attempts','exceptions','passed','rubrics','review_jobs']:
+                    data=[dict(r) for r in c.execute('SELECT * FROM '+table).fetchall()]
+                    for r in data:
+                        for k,v in list(r.items()):
+                            if isinstance(v,(bytes,memoryview)):
+                                name=f"pdf/{r['id']}_{k}.pdf";z.writestr(name,bytes(v));r[k]={'file':name}
+                    z.writestr(table+'.json',json.dumps(data,ensure_ascii=False))
+        st.session_state.backup=buf.getvalue()
+    if 'backup' in st.session_state:st.download_button('Preuzmi ZIP backup',st.session_state.backup,'tf_backup.zip')
