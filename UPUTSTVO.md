@@ -23,3 +23,13 @@ Sačuvajte staru bazu i deployment. U test granu postavite sve fajlove. U Stream
 
 ## Verzija 2.3
 Na test2 učitati app.py, review.py, scan_import.py i UPUTSTVO.md. Secrets ostaju isti. U AI pregledanju prvo sačuvati kriterijume po grupama, zatim u Uvoz radova izabrati događaj, PDF i raspone. AI čita prvu stranu svakog rada uz odobrenje; ručni unos je moguć. Potvrditi svaki rad pojedinačno. Postojeći indeks i ime moraju se poklapati; postojeći rad se ne prepisuje. Bodovi se potvrđuju u AI pregledanju kao ranije. Bar-kod i automatsko otkrivanje granica različitih radova nisu implementirani. Testirati izmišljenim podacima pre stvarnih studentskih radova. Za stvarne podatke obezbediti odobrenje ustanove, ograničen pristup i odgovarajuću zaštitu baze.
+
+## 2.3.1
+Radne oblasti se učitavaju pojedinačno. Ručni upis prikazuje potvrdu i spisak. Inicijalizacija jednom po sesiji; ograničeno čekanje PostgreSQL upita. Za nadogradnju zameniti app.py, backend.py, review.py.
+
+
+## Verzija 2.3.3
+Vertikalni meni u bočnoj traci prikazuje svih devet radnih oblasti, uključujući AI pregledanje i Uvoz radova.
+
+## 2.4.1
+U Uvozu radova ili AI pregledanju za svaku grupu događaja sačuvajte PDF zadataka i PDF kriterijuma ili tekst kriterijuma. Materijali se kopiraju uz nove radove. Stari radovi zadržavaju stare kriterijume. Na GitHub učitajte app.py, review.py, scan_import.py.
