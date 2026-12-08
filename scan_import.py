@@ -26,6 +26,8 @@ def save_work(db, course, event, idx, name, grp, raw):
     if not idx or not name or not grp: raise ValueError('Indeks, ime i grupa su obavezni.')
     with db() as c:
         if not c.execute('SELECT id FROM events WHERE id=? AND course_id=?',(event,course)).fetchone(): raise ValueError('Pogrešan događaj.')
+        from review import snapshot
+        if not c.execute('SELECT event_id FROM exam_materials WHERE event_id=? AND grp=?',(event,grp)).fetchone():raise ValueError('Nedostaje PDF zadataka za grupu '+grp)
         rubric=c.execute('SELECT body FROM rubrics WHERE event_id=? AND grp=?',(event,grp)).fetchone()
         if not rubric or not rubric['body'].strip(): raise ValueError('Prvo sačuvajte kriterijum za ovu grupu u AI pregledanju.')
         matches=[dict(r) for r in c.execute('SELECT id,index_no,full_name FROM students').fetchall() if re.sub(r'\s+','',r['index_no']).upper()==idx]
@@ -41,15 +43,18 @@ def save_work(db, course, event, idx, name, grp, raw):
         c.execute('INSERT INTO enrollments(course_id,student_id) VALUES (?,?) ON CONFLICT(course_id,student_id) DO NOTHING',(course,sid))
         result=c.execute('INSERT INTO review_jobs(event_id,student_id,grp,original,rubric) VALUES (?,?,?,?,?) ON CONFLICT(event_id,student_id) DO NOTHING',(event,sid,grp,raw,rubric['body']))
         if result.rowcount!=1: raise ValueError('Rad već postoji; nije prepisan.')
+        snapshot(c,event,sid,grp)
 
 
 def scan_ui(db,rows,course):
-    from review import analyze, annotate
+    from review import analyze, annotate, materials_ui, job_materials
     st.subheader('Automatska obrada zbirnog PDF-a')
     events=rows('SELECT * FROM events WHERE course_id=?',(course,))
     if not events: st.info('Prvo kreirajte događaj.'); return
     event=st.selectbox('Događaj',[e['id'] for e in events],format_func=lambda i:next(f"{e['kind']} · {e['session']} · {e['held_on']}" for e in events if e['id']==i))
-    f=st.file_uploader('Zbirni PDF',type=['pdf'])
+    grp=st.text_input('Grupa za zadatke i kriterijume','G1').strip()
+    materials_ui(db,rows,event,grp,'scan')
+    f=st.file_uploader('Zbirni PDF studentskih radova',type=['pdf'])
     if not f:return
     raw=f.getvalue(); token=hashlib.sha256(raw+str((course,event)).encode()).hexdigest()
     with fitz.open(stream=raw,filetype='pdf') as doc:n=len(doc)
@@ -89,7 +94,7 @@ def scan_ui(db,rows,course):
             try:
                 jobs=rows('SELECT j.id,j.rubric FROM review_jobs j JOIN students s ON s.id=j.student_id WHERE j.event_id=? AND s.index_no=?',(event,re.sub(r'\s+','',d['indeks']).upper()))
                 if not jobs:raise ValueError('Rad nije pronađen')
-                j=jobs[0]; result=analyze(work,j['rubric']); marked=annotate(work,result)
+                j=jobs[0]; result=analyze(work,j['rubric'],*job_materials(rows,j['id']),grp=d['grupa']); marked=annotate(work,result)
                 with db() as c:c.execute('UPDATE review_jobs SET ai=?,marked=? WHERE id=? AND final IS NULL',(json.dumps(result,ensure_ascii=False),marked,j['id']))
                 st.write(d['ime'],sum(float(t['points']) for t in result['tasks']),'/30')
             except Exception as e:st.warning('Rad je sačuvan; AI ocena nije završena: '+type(e).__name__)
