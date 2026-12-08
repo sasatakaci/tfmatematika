@@ -14,7 +14,7 @@ class PG:
 @contextmanager
 def connect(url,path):
     if url:
-        with psycopg.connect(url,row_factory=dict_row) as c:yield PG(c)
+        with psycopg.connect(url,row_factory=dict_row,connect_timeout=10,options="-c statement_timeout=20000 -c lock_timeout=5000") as c:yield PG(c)
     else:
         c=sqlite3.connect(path,timeout=15);c.row_factory=sqlite3.Row;c.execute('PRAGMA foreign_keys=ON')
         try:
