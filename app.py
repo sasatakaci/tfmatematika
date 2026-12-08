@@ -80,7 +80,7 @@ except Exception:
     st.error('Baza nije dostupna ili inicijalizacija nije uspela. Proverite podešavanja.');st.stop()
 st.title('🎓 TF Matematika')
 st.caption('Nezavisna aplikacija za predmete, kolokvijume, ispitne rokove i položenе ispite · probna verzija')
-st.caption('Verzija 2.3.2 · '+('PostgreSQL / cloud' if URL else 'SQLite / lokalno'))
+st.caption('Verzija 2.4 · '+('PostgreSQL / cloud' if URL else 'SQLite / lokalno'))
 if not URL: st.warning('Lokalna baza: podaci nisu trajni na Streamlit Cloud hostingu.')
 
 with st.sidebar:
@@ -91,7 +91,7 @@ with st.sidebar:
     st.caption('Uslovi: K1+K2 ≥ 30; ZI ≥ 16; ukupno ≥ 51')
 
 sections=['Pregled','Studenti','Događaji i rokovi','Unos rezultata','Izuzeci','Položeni ispiti','Izvoz','AI pregledanje','Uvoz radova']
-section=st.radio('Radna oblast',sections,horizontal=True,key='section',index=1)
+section=st.sidebar.radio('Radna oblast',sections,key='section',index=1)
 
 if section == sections[0]:
     st.subheader('Aktivni studenti')
