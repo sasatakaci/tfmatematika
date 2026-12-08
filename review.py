@@ -45,10 +45,11 @@ def annotate(raw,r):
 def ui(db,rows,execute,chosen,status):
     init_review(db)
     events=rows('SELECT * FROM events WHERE course_id=?',(chosen,)); students=rows('SELECT s.* FROM students s JOIN enrollments e ON e.student_id=s.id WHERE e.course_id=?',(chosen,))
-    if not events or not students: st.info('Prvo kreiraj događaj i upiši studente.');return
+    if not events: st.info('Prvo kreiraj događaj.');return
     eid=st.selectbox('Provera za AI',[e['id'] for e in events],format_func=lambda i:next(f"{e['kind']} {e['session']} {e['held_on']}" for e in events if e['id']==i))
     grp=st.text_input('Grupa','G1'); rr=rows('SELECT body FROM rubrics WHERE event_id=? AND grp=?',(eid,grp)); rubric=st.text_area('Zadaci, rešenja i kriterijumi (ukupno 30)',rr[0]['body'] if rr else '',key=f'rub{eid}{grp}')
     if st.button('Sačuvaj kriterijum'):execute('INSERT INTO rubrics VALUES (?,?,?) ON CONFLICT(event_id,grp) DO UPDATE SET body=excluded.body',(eid,grp,rubric))
+    if not students: st.info('Kriterijum možete sačuvati pre uvoza studenata.');return
     f=st.file_uploader('Zbirni PDF',type=['pdf']); sid=st.selectbox('Student za izdvajanje',[s['id'] for s in students],format_func=lambda i:next(s['index_no']+' '+s['full_name'] for s in students if s['id']==i))
     if f:
         with fitz.open(stream=f.getvalue(),filetype='pdf') as d:

@@ -10,15 +10,23 @@ from backend import connect
 from review import ui, init_review
 import hmac, psycopg, json, base64, zipfile
 password=st.secrets.get('APP_PASSWORD','')
+accounts=st.secrets.get('ACCOUNTS',{})
+if not password and accounts: password='configured'
 if not password: st.error('Podesi APP_PASSWORD u Secrets.'); st.stop()
 if not st.session_state.get('authenticated'):
+    username=st.text_input('Korisničko ime') if accounts else 'admin'
     entered=st.text_input('Lozinka profesora',type='password')
-    if st.button('Prijava') and hmac.compare_digest(entered,password):
-        st.session_state.authenticated=True;st.rerun()
+    if st.button('Prijava'):
+        expected=str(accounts.get(username,'')) if accounts else password
+        if expected and hmac.compare_digest(entered.encode(),expected.encode()):
+            st.session_state.authenticated=True;st.session_state.username=username;st.rerun()
+        else: st.error('Neispravni podaci za prijavu.')
     st.stop()
 if st.sidebar.button('Odjava'):
     st.session_state.clear();st.rerun()
 URL=st.secrets.get('DATABASE_URL','')
+if st.secrets.get('REQUIRE_CLOUD',False) and not URL:
+    st.error('Cloud baza nije podešena. Lokalni upis je blokiran.');st.stop()
 def db():return connect(URL,DB)
 
 def init():
@@ -63,11 +71,15 @@ def status(cid,sid):
     count=sum(1 for r in rr if r['is_repeat'] and r['kind'] in ('K1','K2'))
     return best,act,total,(grade(total) if eligible else 5),count
 
-init()
-init_review(db)
+try:
+    init()
+    init_review(db)
+except Exception:
+    st.error('Baza nije dostupna ili inicijalizacija nije uspela. Proverite podešavanja.');st.stop()
 st.title('🎓 TF Matematika')
 st.caption('Nezavisna aplikacija za predmete, kolokvijume, ispitne rokove i položenе ispite · probna verzija')
-st.warning('Probna verzija')
+st.caption('Verzija 2.3 · '+('PostgreSQL / cloud' if URL else 'SQLite / lokalno'))
+if not URL: st.warning('Lokalna baza: podaci nisu trajni na Streamlit Cloud hostingu.')
 
 with st.sidebar:
     cs=rows('SELECT * FROM courses ORDER BY year DESC,name')
@@ -76,7 +88,7 @@ with st.sidebar:
     st.caption('K1: 30 · K2: 30 · ZI: 30 · aktivnost: 10')
     st.caption('Uslovi: K1+K2 ≥ 30; ZI ≥ 16; ukupno ≥ 51')
 
-tabs=st.tabs(['Pregled','Studenti','Događaji i rokovi','Unos rezultata','Izuzeci','Položeni ispiti','Izvoz','AI pregledanje'])
+tabs=st.tabs(['Pregled','Studenti','Događaji i rokovi','Unos rezultata','Izuzeci','Položeni ispiti','Izvoz','AI pregledanje','Uvoz radova'])
 
 with tabs[0]:
     st.subheader('Aktivni studenti')
@@ -93,7 +105,7 @@ with tabs[1]:
     from student_import import import_ui
     import_ui(st,db,chosen)
     with st.form('new_course'):
-        a,b=st.columns(2); name=a.text_input('Naziv predmeta',value='Matematika 1');year=b.text_input('Školska godina',value='2025/26')
+        a,b=st.columns(2); name=a.text_input('Naziv predmeta',value='Matematika 1');year=b.text_input('Školska godina',value='2026/27')
         if st.form_submit_button('Dodaj predmet'):
             try:execute('INSERT INTO courses(name,year) VALUES (?,?)',(name.strip(),year.strip()));st.success('Predmet dodat. Osvežite stranicu za izbor.')
             except (sqlite3.IntegrityError, psycopg.IntegrityError):st.error('Predmet i godina već postoje.')
@@ -252,3 +264,7 @@ with tabs[6]:
                     z.writestr(table+'.json',json.dumps(data,ensure_ascii=False))
         st.session_state.backup=buf.getvalue()
     if 'backup' in st.session_state:st.download_button('Preuzmi ZIP backup',st.session_state.backup,'tf_backup.zip')
+
+with tabs[8]:
+    from scan_import import scan_ui
+    scan_ui(db,rows,chosen)
