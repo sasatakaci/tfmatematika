@@ -80,7 +80,7 @@ except Exception:
     st.error('Baza nije dostupna ili inicijalizacija nije uspela. Proverite podešavanja.');st.stop()
 st.title('🎓 TF Matematika')
 st.caption('Nezavisna aplikacija za predmete, kolokvijume, ispitne rokove i položenе ispite · probna verzija')
-st.caption('Verzija 2.4.1 · '+('PostgreSQL / cloud' if URL else 'SQLite / lokalno'))
+st.caption('Verzija 2.4.2 · '+('PostgreSQL / cloud' if URL else 'SQLite / lokalno'))
 if not URL: st.warning('Lokalna baza: podaci nisu trajni na Streamlit Cloud hostingu.')
 
 with st.sidebar:
